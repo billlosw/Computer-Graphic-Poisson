@@ -46,15 +46,17 @@ int main(int argc, char** argv) try {
         return help ? 0 : 2;
     }
     const std::string mode = argv[5];
-    if (mode != "0") {
+    if (mode != "0" && mode != "1") {
         throw std::invalid_argument("Invalid mode");
     }
     cv::setNumThreads(1);
     Options options;
     fs::path stats_path;
+    std::string mixed = "channel";
     for (int i = 6; i < argc; i += 2) {
         const std::string key = argv[i], value = argv[i+1];
-        if (key == "--solver") options.solver = value;
+        if (key == "--mixed") mixed = value;
+        else if (key == "--solver") options.solver = value;
         else if (key == "--metrics") stats_path = value;
         else throw std::invalid_argument("Unknown option: "+key);
     }
@@ -83,7 +85,7 @@ int main(int argc, char** argv) try {
     const auto mask = read_mask(argv[3], target.size());
     const double decode = elapsed_ms(start);
     start = Clock::now();
-    auto problem = make_clone(source,target,0,"channel");
+    auto problem = make_clone(source,target,std::stoi(mode),mixed);
     auto result = reconstruct(problem,mask,options);
     const double total = elapsed_ms(start);
     bool success = true;

@@ -46,6 +46,7 @@ if(BUILD_TESTING)
     poisson_test(image_io)
     poisson_test(assembly)
     poisson_test(reconstruction)
+    poisson_test(cloning)
     add_test(NAME cli_guard COMMAND ${CMAKE_COMMAND}
         -DPROGRAM=$<TARGET_FILE:poisson_fusion> -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli.cmake)
     add_test(NAME cli_help COMMAND poisson_fusion --help)
