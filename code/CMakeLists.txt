@@ -1,0 +1,40 @@
+cmake_minimum_required(VERSION 3.20)
+project(poisson_image_editing LANGUAGES C CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+include(CTest)
+
+if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/eigen/Eigen/Core" OR
+   NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/opencv/CMakeLists.txt")
+    message(FATAL_ERROR "Run git submodule update --init --recursive from the repository root.")
+endif()
+
+add_library(image_dependencies INTERFACE)
+target_include_directories(image_dependencies SYSTEM INTERFACE third_party/eigen)
+
+# Limit OpenCV to local PNG/JPEG processing and avoid downloading optional components.
+set(BUILD_LIST "core,imgproc,imgcodecs" CACHE STRING "")
+set(OPENCV_PYTHON_SKIP_DETECTION ON)
+foreach(option BUILD_SHARED_LIBS BUILD_WITH_STATIC_CRT BUILD_TESTS BUILD_PERF_TESTS
+        BUILD_opencv_apps WITH_IPP WITH_ITT WITH_FFMPEG WITH_MSMF WITH_OPENEXR
+        WITH_OPENJPEG WITH_WEBP WITH_TIFF WITH_ADE WITH_OPENCL WITH_OBSENSOR)
+    set(${option} OFF CACHE BOOL "")
+endforeach()
+add_subdirectory(third_party/opencv EXCLUDE_FROM_ALL)
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+target_include_directories(image_dependencies SYSTEM INTERFACE
+    "${CMAKE_CURRENT_BINARY_DIR}"
+    third_party/opencv/modules/core/include
+    third_party/opencv/modules/imgproc/include
+    third_party/opencv/modules/imgcodecs/include)
+target_link_libraries(image_dependencies INTERFACE opencv_imgcodecs opencv_imgproc opencv_core)
+
+add_executable(poisson_fusion src/main.cpp)
+target_link_libraries(poisson_fusion PRIVATE image_dependencies)
+if(BUILD_TESTING)
+    add_test(NAME cli_help COMMAND poisson_fusion --help)
+    set_tests_properties(cli_help PROPERTIES PASS_REGULAR_EXPRESSION "source.jpg target.jpg mask.png out.jpg mode")
+    add_test(NAME cli_bad_arguments COMMAND poisson_fusion)
+    set_tests_properties(cli_bad_arguments PROPERTIES WILL_FAIL TRUE)
+endif()

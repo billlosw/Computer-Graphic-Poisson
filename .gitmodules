@@ -1,0 +1,6 @@
+[submodule "code/third_party/eigen"]
+	path = code/third_party/eigen
+	url = https://gitlab.com/libeigen/eigen.git
+[submodule "code/third_party/opencv"]
+	path = code/third_party/opencv
+	url = https://github.com/opencv/opencv.git
