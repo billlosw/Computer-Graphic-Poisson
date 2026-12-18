@@ -1,4 +1,5 @@
-#include "solver.h"
+#include "preconditioner.h"
+#include <Eigen/IterativeLinearSolvers>
 #include <Eigen/SparseCholesky>
 
 static SolveResult solve_direct(const LinearSystem& system) {
@@ -39,17 +40,31 @@ bool ChannelResult::stop(int step, double norm, const Options& options, Clock::t
 
 SolveResult solve(const LinearSystem& system, const Options& options, const Domain*) {
     if (options.solver == "ldlt") return solve_direct(system);
-    if (options.solver != "gs" && options.solver != "cg") {
+    SolveResult result;
+    ApplyInverse apply_inverse;
+    Eigen::IncompleteCholesky<double> icc;
+    const auto setup = Clock::now();
+    if (options.solver == "pcg-ssor") {
+        apply_inverse = make_ssor(system.A, options.omega);
+    } else if (options.solver == "pcg-icc") {
+        icc.compute(system.A);
+        if (icc.info() != Eigen::Success) {
+            throw std::runtime_error("Incomplete Cholesky factorization failed");
+        }
+        apply_inverse = [&icc](const Vector& residual) -> Vector {
+            return icc.solve(residual);
+        };
+    } else if (options.solver != "gs" && options.solver != "cg") {
         throw std::invalid_argument("Unknown solver");
     }
-    SolveResult result;
+    if (apply_inverse) result.setup_ms = elapsed_ms(setup);
     const auto start = Clock::now();
     result.X.resizeLike(system.X0);
     for (int c = 0; c < system.B.cols(); ++c) {
         Vector x = system.X0.col(c);
         const Vector b = system.B.col(c);
         auto stats = options.solver == "gs" ? solve_gs(system.A, b, x, options)
-                                            : solve_cg(system.A, b, x, options);
+                                            : solve_cg(system.A, b, x, options, apply_inverse);
         result.X.col(c) = x;
         result.channels.push_back(std::move(stats));
     }

@@ -64,3 +64,14 @@ $exe = "./build/Release/poisson_fusion.exe"
 示例使用默认阈值和轮数上限。每个通道以目标图选区内的值为初值，真实残差满足 $\|b-Ax\|_2\leq\max(\mathrm{atol},\mathrm{rtol}\|b\|_2)$ 时收敛。右端全零时相对残差列留空。任一通道达到上限仍未收敛时，程序返回非零状态，保留诊断数据并跳过图像写入。
 
 `cg.csv` 记录配置和各阶段耗时，`cg.csv.channels.csv` 记录各通道的初始残差、最终残差与停止原因。`cg_history.csv` 从第 0 轮开始记录真实残差，时间为各通道自求解开始累计的毫秒数。性能计时实验省略 `--history`，避免 CG 每轮额外计算真实残差。
+
+### 预条件共轭梯度
+
+`pcg-ssor` 和 `pcg-icc` 共用 CG 迭代过程。前者通过前代和回代应用 SSOR，松弛因子 `--omega` 默认为 1，取值严格在 0 和 2 之间。后者使用 Eigen 的 `IncompleteCholesky`。同一张图的三个通道共用一次预处理。
+
+```powershell
+& $exe ../02_mixed_gradients/fg.png ../02_mixed_gradients/bg.png ../02_mixed_gradients/mask.png 02_ssor.png 1 --solver pcg-ssor --omega 1.5 --metrics ssor.csv
+& $exe ../02_mixed_gradients/fg.png ../02_mixed_gradients/bg.png ../02_mixed_gradients/mask.png 02_icc.png 1 --solver pcg-icc --metrics icc.csv
+```
+
+比较求解耗时时，对每次运行先将 `setup_ms` 和 `solve_ms` 相加，再取重复运行的中位数。前者包含 SSOR 对角提取或 ICC 分解，后者包含每轮预条件操作。`total_ms` 还包括引导场、编号、装配和结果写回。

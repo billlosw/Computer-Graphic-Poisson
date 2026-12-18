@@ -45,10 +45,11 @@ static void metrics(const fs::path& path, const EditResult& result, const Option
                     double total, double decode, double encode, bool success) {
     auto run = csv(path);
     const auto& solution = result.solution;
-    run << "width,height,n,nnz,channels,solver,rtol,atol,max_iter,history,domain_ms,assembly_ms,setup_ms,solve_ms,total_ms,decode_ms,encode_ms,status\n"
+    run << "width,height,n,nnz,channels,solver,omega,rtol,atol,max_iter,history,domain_ms,assembly_ms,setup_ms,solve_ms,total_ms,decode_ms,encode_ms,status\n"
         << result.field.cols << ',' << result.field.rows << ',' << result.n << ',' << result.nnz
-        << ',' << result.field.channels() << ',' << options.solver
-        << ',' << options.rtol << ',' << options.atol << ',' << options.max_iter
+        << ',' << result.field.channels() << ',' << options.solver << ',';
+    if (options.solver == "pcg-ssor") run << options.omega;
+    run << ',' << options.rtol << ',' << options.atol << ',' << options.max_iter
         << ',' << options.history << ',' << result.domain_ms
         << ',' << result.assembly_ms << ',' << solution.setup_ms << ',' << solution.solve_ms
         << ',' << total << ',' << decode << ',' << encode << ',' << (success ? "ok" : "failed") << '\n';
@@ -73,7 +74,8 @@ int main(int argc, char** argv) try {
                   "  1  Mixed gradients\n"
                   "       poisson_fusion edit operation bg.png mask.png out.png\n"
                   "  Operations: flatten, illuminate, tile, recolor, decolor\n"
-                  "  Options: --solver ldlt|gs|cg --rtol 1e-6 --atol 1e-10 --max-iter 10000\n"
+                  "  Options: --solver ldlt|gs|cg|pcg-ssor|pcg-icc --omega 1.0 (SSOR only)\n"
+                  "           --rtol 1e-6 --atol 1e-10 --max-iter 10000\n"
                   "           --metrics run.csv --history history.csv --mixed channel|rgb\n";
         return help ? 0 : 2;
     }
@@ -85,6 +87,7 @@ int main(int argc, char** argv) try {
     }
     cv::setNumThreads(1);
     Options options;
+    bool has_omega = false;
     fs::path stats_path, history_path;
     std::string mixed = "channel";
     for (int i = 6; i < argc; i += 2) {
@@ -93,13 +96,21 @@ int main(int argc, char** argv) try {
         else if (key == "--solver") options.solver = value;
         else if (key == "--metrics") stats_path = value;
         else if (key == "--history") history_path = value;
+        else if (key == "--omega") {
+            options.omega = parse_number<double>(key, value);
+            has_omega = true;
+        }
         else if (key == "--rtol") options.rtol = parse_number<double>(key, value);
         else if (key == "--atol") options.atol = parse_number<double>(key, value);
         else if (key == "--max-iter") options.max_iter = parse_number<int>(key, value);
         else throw std::invalid_argument("Unknown option: "+key);
     }
-    if (options.solver != "ldlt" && options.solver != "gs" && options.solver != "cg") {
+    if (options.solver != "ldlt" && options.solver != "gs" && options.solver != "cg" &&
+        options.solver != "pcg-ssor" && options.solver != "pcg-icc") {
         throw std::invalid_argument("Unknown solver: " + options.solver);
+    }
+    if (has_omega && (options.solver != "pcg-ssor" || options.omega <= 0 || options.omega >= 2)) {
+        throw std::invalid_argument("--omega requires pcg-ssor and a value strictly between 0 and 2");
     }
     if (options.max_iter == 0) throw std::invalid_argument("--max-iter must be positive");
     options.history = !history_path.empty();
