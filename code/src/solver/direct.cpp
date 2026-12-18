@@ -1,8 +1,7 @@
 #include "solver.h"
 #include <Eigen/SparseCholesky>
 
-SolveResult solve(const LinearSystem& system, const Options& options, const Domain*) {
-    if (options.solver != "ldlt") throw std::invalid_argument("Unknown solver");
+static SolveResult solve_direct(const LinearSystem& system) {
     SolveResult result;
     auto start = Clock::now();
     Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>> factor;
@@ -23,5 +22,37 @@ SolveResult solve(const LinearSystem& system, const Options& options, const Doma
         stats.residual = (b-system.A*result.X.col(c)).norm();
         result.channels.push_back(stats);
     }
+    return result;
+}
+
+bool ChannelResult::stop(int step, double norm, const Options& options, Clock::time_point start) {
+    iterations = step;
+    residual = norm;
+    if (step == 0) initial = norm;
+    if (options.history) history.push_back({step, elapsed_ms(start), norm});
+    if (!std::isfinite(norm) || !std::isfinite(rhs_norm)) status = "nonfinite";
+    else if (norm <= tolerance(options)) status = "converged";
+    else if (step >= options.max_iter) status = "max_iter";
+    else return false;
+    return true;
+}
+
+SolveResult solve(const LinearSystem& system, const Options& options, const Domain*) {
+    if (options.solver == "ldlt") return solve_direct(system);
+    if (options.solver != "gs" && options.solver != "cg") {
+        throw std::invalid_argument("Unknown solver");
+    }
+    SolveResult result;
+    const auto start = Clock::now();
+    result.X.resizeLike(system.X0);
+    for (int c = 0; c < system.B.cols(); ++c) {
+        Vector x = system.X0.col(c);
+        const Vector b = system.B.col(c);
+        auto stats = options.solver == "gs" ? solve_gs(system.A, b, x, options)
+                                            : solve_cg(system.A, b, x, options);
+        result.X.col(c) = x;
+        result.channels.push_back(std::move(stats));
+    }
+    result.solve_ms = elapsed_ms(start);
     return result;
 }

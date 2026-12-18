@@ -1,11 +1,24 @@
 #include "image/image_io.h"
 #include "poisson/reconstruction.h"
+#include <charconv>
+#include <cmath>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <string_view>
 
 namespace fs = std::filesystem;
+
+template<class T>
+static T parse_number(const std::string& key, const std::string& text) {
+    T number{};
+    const auto end = text.data() + text.size();
+    const auto parsed = std::from_chars(text.data(), end, number);
+    if (parsed.ec != std::errc{} || parsed.ptr != end || !std::isfinite(number) || number < 0) {
+        throw std::invalid_argument("Invalid value for " + key);
+    }
+    return number;
+}
 
 static std::ofstream csv(const fs::path& path) {
     std::ofstream stream;
@@ -15,13 +28,28 @@ static std::ofstream csv(const fs::path& path) {
     return stream;
 }
 
+static void write_history(const fs::path& path, const SolveResult& solution) {
+    auto stream = csv(path);
+    stream << "channel,iteration,elapsed_ms,residual,relative\n";
+    for (size_t c = 0; c < solution.channels.size(); ++c) {
+        const auto& stats = solution.channels[c];
+        for (const auto& sample : stats.history) {
+            stream << c << ',' << sample.iteration << ',' << sample.ms << ',' << sample.residual << ',';
+            if (stats.rhs_norm > 0) stream << sample.residual / stats.rhs_norm;
+            stream << '\n';
+        }
+    }
+}
+
 static void metrics(const fs::path& path, const EditResult& result, const Options& options,
                     double total, double decode, double encode, bool success) {
     auto run = csv(path);
     const auto& solution = result.solution;
-    run << "width,height,n,nnz,channels,solver,domain_ms,assembly_ms,setup_ms,solve_ms,total_ms,decode_ms,encode_ms,status\n"
+    run << "width,height,n,nnz,channels,solver,rtol,atol,max_iter,history,domain_ms,assembly_ms,setup_ms,solve_ms,total_ms,decode_ms,encode_ms,status\n"
         << result.field.cols << ',' << result.field.rows << ',' << result.n << ',' << result.nnz
-        << ',' << result.field.channels() << ',' << options.solver << ',' << result.domain_ms
+        << ',' << result.field.channels() << ',' << options.solver
+        << ',' << options.rtol << ',' << options.atol << ',' << options.max_iter
+        << ',' << options.history << ',' << result.domain_ms
         << ',' << result.assembly_ms << ',' << solution.setup_ms << ',' << solution.solve_ms
         << ',' << total << ',' << decode << ',' << encode << ',' << (success ? "ok" : "failed") << '\n';
     auto channels = csv(path.string()+".channels.csv");
@@ -44,7 +72,9 @@ int main(int argc, char** argv) try {
                   "  0  Seamless cloning\n"
                   "  1  Mixed gradients\n"
                   "       poisson_fusion edit operation bg.png mask.png out.png\n"
-                  "  Operations: flatten, illuminate, tile, recolor, decolor\n";
+                  "  Operations: flatten, illuminate, tile, recolor, decolor\n"
+                  "  Options: --solver ldlt|gs|cg --rtol 1e-6 --atol 1e-10 --max-iter 10000\n"
+                  "           --metrics run.csv --history history.csv --mixed channel|rgb\n";
         return help ? 0 : 2;
     }
     const bool editing = std::string_view(argv[1]) == "edit" && is_edit_operation(argv[2]);
@@ -55,15 +85,24 @@ int main(int argc, char** argv) try {
     }
     cv::setNumThreads(1);
     Options options;
-    fs::path stats_path;
+    fs::path stats_path, history_path;
     std::string mixed = "channel";
     for (int i = 6; i < argc; i += 2) {
         const std::string key = argv[i], value = argv[i+1];
         if (!editing && key == "--mixed") mixed = value;
         else if (key == "--solver") options.solver = value;
         else if (key == "--metrics") stats_path = value;
+        else if (key == "--history") history_path = value;
+        else if (key == "--rtol") options.rtol = parse_number<double>(key, value);
+        else if (key == "--atol") options.atol = parse_number<double>(key, value);
+        else if (key == "--max-iter") options.max_iter = parse_number<int>(key, value);
         else throw std::invalid_argument("Unknown option: "+key);
     }
+    if (options.solver != "ldlt" && options.solver != "gs" && options.solver != "cg") {
+        throw std::invalid_argument("Unknown solver: " + options.solver);
+    }
+    if (options.max_iter == 0) throw std::invalid_argument("--max-iter must be positive");
+    options.history = !history_path.empty();
     const fs::path output = argv[editing ? 5 : 4];
     const fs::path target_path = argv[editing ? 3 : 2];
     const fs::path mask_path = argv[editing ? 4 : 3];
@@ -83,6 +122,7 @@ int main(int argc, char** argv) try {
         reserve(stats_path);
         reserve(stats_path.string()+".channels.csv");
     }
+    if (options.history) reserve(history_path);
     auto start = Clock::now();
     const auto source = editing ? cv::Mat() : read_rgb(argv[1]);
     const auto target = read_rgb(target_path);
@@ -108,6 +148,7 @@ int main(int argc, char** argv) try {
     if (success) write_rgb(output,rgb);
     const double encode = elapsed_ms(start);
     if (!stats_path.empty()) metrics(stats_path,result,options,total,decode,encode,success);
+    if (options.history) write_history(history_path, result.solution);
     return success ? 0 : 1;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

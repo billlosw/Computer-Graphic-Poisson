@@ -31,6 +31,11 @@ struct ChannelResult {
     double rhs_norm = 0;
     std::string status = "converged";
     std::vector<Sample> history;
+
+    bool stop(int step, double norm, const Options& options, Clock::time_point start);
+    double tolerance(const Options& options) const {
+        return std::max(options.atol, options.rtol * rhs_norm);
+    }
 };
 
 struct SolveResult {
@@ -41,3 +46,12 @@ struct SolveResult {
 };
 
 SolveResult solve(const LinearSystem& system, const Options& options, const Domain* geometry);
+
+enum class Direction { Forward, Backward };
+using Vector = Eigen::VectorXd;
+using ApplyInverse = std::function<Vector(const Vector&)>;
+
+void sweep(const Sparse& A, const Vector& b, Vector& x, Direction direction);
+ChannelResult solve_gs(const Sparse& A, const Vector& b, Vector& x, const Options& options);
+ChannelResult solve_cg(const Sparse& A, const Vector& b, Vector& x, const Options& options,
+                       const ApplyInverse& apply_inverse = {});

@@ -52,3 +52,15 @@ $exe = "./build/Release/poisson_fusion.exe"
 `flatten` 以灰度低于 100 的选区像素标记笔画。`illuminate` 在对数亮度上求解，按新旧亮度比恢复 RGB。`tile` 适用于已滚移半周期、接缝位于中央十字的纹理。`decolor` 使用灰度背景，`recolor` 以 RGB 系数 (1.5, 0.5, 0.5) 构造源图。
 
 脚本将 PNG、局部对照和 2×2 平铺图保存在 `results/images/`。`results/metrics/examples/` 包含命令、裁剪框、计时和残差。04 的 JSON 记录选区亮度分位数和至少一个通道达到 255 的像素比例。05 的 JSON 记录中央切口和跨块边界处相邻像素的 RGB 平均绝对差分。
+
+## 迭代求解
+
+默认求解器是 `ldlt`。普通克隆、混合梯度和选区编辑都可追加 `--solver gs` 或 `--solver cg`。以下命令记录样例 02 的 CG 收敛过程。
+
+```powershell
+& $exe ../02_mixed_gradients/fg.png ../02_mixed_gradients/bg.png ../02_mixed_gradients/mask.png 02_cg.png 1 --solver cg --rtol 1e-6 --atol 1e-10 --max-iter 10000 --metrics cg.csv --history cg_history.csv
+```
+
+示例使用默认阈值和轮数上限。每个通道以目标图选区内的值为初值，真实残差满足 $\|b-Ax\|_2\leq\max(\mathrm{atol},\mathrm{rtol}\|b\|_2)$ 时收敛。右端全零时相对残差列留空。任一通道达到上限仍未收敛时，程序返回非零状态，保留诊断数据并跳过图像写入。
+
+`cg.csv` 记录配置和各阶段耗时，`cg.csv.channels.csv` 记录各通道的初始残差、最终残差与停止原因。`cg_history.csv` 从第 0 轮开始记录真实残差，时间为各通道自求解开始累计的毫秒数。性能计时实验省略 `--history`，避免 CG 每轮额外计算真实残差。
