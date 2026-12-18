@@ -1,4 +1,4 @@
-#include "poisson/assembly.h"
+#include "solver/solver.h"
 #include "image/image_io.h"
 #include <fstream>
 #include <iostream>
@@ -33,7 +33,8 @@ int main(int argc, char** argv) try {
     require(edge.A.nonZeros() == 2 && edge.A.coeff(0,0) == 2 && edge.A.coeff(1,1) == 3);
     mask.setTo(255);
     mask.at<uchar>(1,1) = 0;
-    require(assemble_test().B.sum() == 40);
+    auto hole = assemble_test();
+    require(hole.B.sum() == 40);
     mask.setTo(0);
     require(assemble_test().A.rows() == 0);
     mask.setTo(255);
@@ -41,18 +42,22 @@ int main(int argc, char** argv) try {
     try { build_domain(mask); } catch (const std::invalid_argument&) { rejected = true; }
     require(rejected);
     std::ofstream csv("01_assembly.csv");
-    csv << "case,row,col,A,B\n";
-    auto record = [&](const char* name, const LinearSystem& system) {
+    csv.exceptions(std::ios::failbit | std::ios::badbit);
+    csv << "case,row,col,A,B,X\n";
+    auto record = [&](const char* name, const LinearSystem& system, double expected) {
+        const auto result = solve(system, {}, nullptr);
+        require(result.X.isConstant(expected, 1e-12));
         for (int i = 0; i < system.A.rows(); ++i) {
             for (int j = 0; j < system.A.cols(); ++j) {
                 csv << name << ',' << i << ',' << j << ',' << system.A.coeff(i,j)
-                    << ',' << system.B(i,0) << '\n';
+                    << ',' << system.B(i,0) << ',' << result.X(i,0) << '\n';
             }
         }
     };
-    record("center", center);
-    record("pair", pair);
-    record("edge", edge);
+    record("center", center, 25);
+    record("pair", pair, 10);
+    record("edge", edge, 10);
+    record("hole", hole, 10);
     if (argc > 1) {
         const int counts[] = {40818,10985,287317,622202,3063,299788,349976,36403};
         int cases = 0;
