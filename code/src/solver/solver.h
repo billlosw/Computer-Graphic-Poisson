@@ -38,11 +38,19 @@ struct ChannelResult {
     }
 };
 
+struct LevelStats {
+    Eigen::Index n, nnz;
+    int coarse_count = 0;
+    int promoted = 0;
+    std::string stop_reason;
+};
+
 struct SolveResult {
     Eigen::MatrixXd X;
     std::vector<ChannelResult> channels;
     double setup_ms = 0;
     double solve_ms = 0;
+    std::vector<LevelStats> levels;
 };
 
 SolveResult solve(const LinearSystem& system, const Options& options, const Domain* geometry);

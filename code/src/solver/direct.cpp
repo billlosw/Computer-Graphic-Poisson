@@ -1,4 +1,5 @@
 #include "preconditioner.h"
+#include "multigrid.h"
 #include <Eigen/IterativeLinearSolvers>
 #include <Eigen/SparseCholesky>
 
@@ -38,8 +39,12 @@ bool ChannelResult::stop(int step, double norm, const Options& options, Clock::t
     return true;
 }
 
-SolveResult solve(const LinearSystem& system, const Options& options, const Domain*) {
+SolveResult solve(const LinearSystem& system, const Options& options, const Domain* geometry) {
     if (options.solver == "ldlt") return solve_direct(system);
+    if (options.solver == "mg") {
+        if (!geometry) throw std::invalid_argument("Multigrid requires pixel coordinates");
+        return solve_multigrid(system, options, *geometry);
+    }
     SolveResult result;
     ApplyInverse apply_inverse;
     Eigen::IncompleteCholesky<double> icc;

@@ -75,3 +75,15 @@ $exe = "./build/Release/poisson_fusion.exe"
 ```
 
 比较求解耗时时，对每次运行先将 `setup_ms` 和 `solve_ms` 相加，再取重复运行的中位数。前者包含 SSOR 对角提取或 ICC 分解，后者包含每轮预条件操作。`total_ms` 还包括引导场、编号、装配和结果写回。
+
+### 多重网格
+
+```powershell
+& $exe edit tile ../05_seamless_tiling/bg.png ../05_seamless_tiling/mask.png 05_mg.png --solver mg --levels 10 --smooth 2 --metrics mg.csv --history mg_history.csv
+```
+
+`--levels` 限制总层数，包含最细层。`--smooth` 指定每个 V-cycle 在各非最粗层上分别做几次前向和反向 Gauss–Seidel 扫描。两项均取正整数，示例使用默认值。
+
+每粗化一次，原图上的网格间距加倍。双线性插值只使用在当前单元内沿选区四邻域可达的粗点，剩余权重归一化。没有可用粗点时，把该像素提升为独立粗点。用延拓矩阵 $P$ 构造粗层矩阵 $P^TAP$，把残差 $b-Ax$ 限制到粗层求解误差，再延拓回细层修正当前解。各通道共用网格层次和最粗层的 LDLT 分解，建层和分解耗时计入 `setup_ms`。
+
+`mg.csv.levels.csv` 从第 0 层开始记录未知量数、非零元数、粗点总数和其中的提升点数。未知量数降至 256 及以下、达到层数上限或粗化后规模未减小时，分别记为 `coarse_limit`、`level_limit`、`no_reduction`。`mg.csv` 的 `actual_levels` 记录实际层数。只有一层时，`method` 为 `single_level_ldlt`，通道表的迭代次数留空。多层时每轮对应一次 V-cycle。

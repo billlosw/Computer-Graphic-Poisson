@@ -45,20 +45,36 @@ static void metrics(const fs::path& path, const EditResult& result, const Option
                     double total, double decode, double encode, bool success) {
     auto run = csv(path);
     const auto& solution = result.solution;
-    run << "width,height,n,nnz,channels,solver,omega,rtol,atol,max_iter,history,domain_ms,assembly_ms,setup_ms,solve_ms,total_ms,decode_ms,encode_ms,status\n"
+    const bool single = solution.levels.size() == 1;
+    run << "width,height,n,nnz,channels,solver,omega,rtol,atol,max_iter,history,domain_ms,assembly_ms,setup_ms,solve_ms,total_ms,decode_ms,encode_ms,status,levels,smooth,actual_levels,method\n"
         << result.field.cols << ',' << result.field.rows << ',' << result.n << ',' << result.nnz
         << ',' << result.field.channels() << ',' << options.solver << ',';
     if (options.solver == "pcg-ssor") run << options.omega;
     run << ',' << options.rtol << ',' << options.atol << ',' << options.max_iter
         << ',' << options.history << ',' << result.domain_ms
         << ',' << result.assembly_ms << ',' << solution.setup_ms << ',' << solution.solve_ms
-        << ',' << total << ',' << decode << ',' << encode << ',' << (success ? "ok" : "failed") << '\n';
+        << ',' << total << ',' << decode << ',' << encode << ',' << (success ? "ok" : "failed") << ',';
+    if (options.solver == "mg") {
+        run << options.levels << ',' << options.smooth << ',' << solution.levels.size() << ',';
+        auto levels = csv(path.string()+".levels.csv");
+        levels << "level,n,nnz,coarse_count,promoted,stop_reason\n";
+        int index = 0;
+        for (const auto& level : solution.levels) {
+            levels << index++ << ',' << level.n << ',' << level.nnz << ',' << level.coarse_count
+                   << ',' << level.promoted << ',' << level.stop_reason << '\n';
+        }
+    } else {
+        run << ",,,";
+    }
+    if (result.n == 0) run << "empty";
+    else run << (single ? "single_level_ldlt" : options.solver);
+    run << '\n';
     auto channels = csv(path.string()+".channels.csv");
     channels << "channel,iterations,initial,residual,relative,status\n";
     int index = 0;
     for (const auto& stats : solution.channels) {
         channels << index++ << ',';
-        if (options.solver != "ldlt") channels << stats.iterations;
+        if (options.solver != "ldlt" && !single) channels << stats.iterations;
         channels << ',' << stats.initial << ',' << stats.residual << ',';
         if (stats.rhs_norm > 0) channels << stats.residual/stats.rhs_norm;
         channels << ',' << stats.status << '\n';
@@ -74,7 +90,8 @@ int main(int argc, char** argv) try {
                   "  1  Mixed gradients\n"
                   "       poisson_fusion edit operation bg.png mask.png out.png\n"
                   "  Operations: flatten, illuminate, tile, recolor, decolor\n"
-                  "  Options: --solver ldlt|gs|cg|pcg-ssor|pcg-icc --omega 1.0 (SSOR only)\n"
+                  "  Options: --solver ldlt|gs|cg|pcg-ssor|pcg-icc|mg --omega 1.0 (SSOR only)\n"
+                  "           --levels 10 --smooth 2 (MG only)\n"
                   "           --rtol 1e-6 --atol 1e-10 --max-iter 10000\n"
                   "           --metrics run.csv --history history.csv --mixed channel|rgb\n";
         return help ? 0 : 2;
@@ -88,6 +105,7 @@ int main(int argc, char** argv) try {
     cv::setNumThreads(1);
     Options options;
     bool has_omega = false;
+    bool has_grid_options = false;
     fs::path stats_path, history_path;
     std::string mixed = "channel";
     for (int i = 6; i < argc; i += 2) {
@@ -96,7 +114,13 @@ int main(int argc, char** argv) try {
         else if (key == "--solver") options.solver = value;
         else if (key == "--metrics") stats_path = value;
         else if (key == "--history") history_path = value;
-        else if (key == "--omega") {
+        else if (key == "--levels" || key == "--smooth") {
+            const int count = parse_number<int>(key, value);
+            if (count == 0) throw std::invalid_argument(key + " must be positive");
+            if (key == "--levels") options.levels = count;
+            else options.smooth = count;
+            has_grid_options = true;
+        } else if (key == "--omega") {
             options.omega = parse_number<double>(key, value);
             has_omega = true;
         }
@@ -106,8 +130,11 @@ int main(int argc, char** argv) try {
         else throw std::invalid_argument("Unknown option: "+key);
     }
     if (options.solver != "ldlt" && options.solver != "gs" && options.solver != "cg" &&
-        options.solver != "pcg-ssor" && options.solver != "pcg-icc") {
+        options.solver != "pcg-ssor" && options.solver != "pcg-icc" && options.solver != "mg") {
         throw std::invalid_argument("Unknown solver: " + options.solver);
+    }
+    if (has_grid_options && options.solver != "mg") {
+        throw std::invalid_argument("--levels and --smooth require mg");
     }
     if (has_omega && (options.solver != "pcg-ssor" || options.omega <= 0 || options.omega >= 2)) {
         throw std::invalid_argument("--omega requires pcg-ssor and a value strictly between 0 and 2");
@@ -132,6 +159,7 @@ int main(int argc, char** argv) try {
     if (!stats_path.empty()) {
         reserve(stats_path);
         reserve(stats_path.string()+".channels.csv");
+        if (options.solver == "mg") reserve(stats_path.string()+".levels.csv");
     }
     if (options.history) reserve(history_path);
     auto start = Clock::now();
