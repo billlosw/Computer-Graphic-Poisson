@@ -31,7 +31,8 @@ target_include_directories(image_dependencies SYSTEM INTERFACE
 target_link_libraries(image_dependencies INTERFACE opencv_imgcodecs opencv_imgproc opencv_core)
 
 add_library(poisson_core STATIC src/image/image_io.cpp
-    src/poisson/domain.cpp src/poisson/assembly.cpp)
+    src/poisson/domain.cpp src/poisson/assembly.cpp src/poisson/reconstruction.cpp
+    src/solver/direct.cpp src/editing/cloning.cpp)
 target_include_directories(poisson_core PUBLIC src)
 target_link_libraries(poisson_core PUBLIC image_dependencies)
 add_executable(poisson_fusion src/main.cpp)
@@ -44,6 +45,7 @@ if(BUILD_TESTING)
     endfunction()
     poisson_test(image_io)
     poisson_test(assembly)
+    poisson_test(reconstruction)
     add_test(NAME cli_guard COMMAND ${CMAKE_COMMAND}
         -DPROGRAM=$<TARGET_FILE:poisson_fusion> -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli.cmake)
     add_test(NAME cli_help COMMAND poisson_fusion --help)
