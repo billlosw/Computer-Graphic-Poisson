@@ -1,4 +1,4 @@
-"""Pilot solver timings, convergence histories and floating-point comparisons."""
+"""Run the pilot or the complete Poisson editing experiment matrix."""
 import argparse
 import csv
 import json
@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from run_examples import RESULTS, ROOT
+from run_examples import RESULTS, ROOT, run_case
 
 
 SOLVERS = ("gs", "ldlt", "cg", "pcg-ssor", "pcg-icc", "mg")
@@ -147,12 +147,166 @@ def pilot(exe, repeat):
         raise RuntimeError(f"Failed runs in {root}: {failed}")
 
 
+def suite_inputs(root):
+    directory = root / "inputs"
+    directory.mkdir()
+    rng = np.random.default_rng(2026)
+    for name in ("fg", "bg"):
+        rgb = rng.integers(0, 256, (1024, 1024, 3), dtype=np.uint8)
+        Image.fromarray(rgb).save(directory / f"{name}.png")
+    cases = {}
+    mask = np.zeros((1024, 1024), dtype=np.uint8)
+
+    def save(name, area):
+        if np.count_nonzero(mask) != area:
+            raise ValueError(f"Wrong area for {name}")
+        path = directory / f"{name}.png"
+        Image.fromarray(mask).save(path)
+        cases[name] = [directory/"fg.png", directory/"bg.png", path, "{out}", 0]
+        mask.fill(0)
+
+    for side in (512, 256, 128, 64, 32, 16):
+        start = (1024-side)//2
+        mask[start:start+side, start:start+side] = 255
+        save(f"square{side}", side**2)
+    mask[508:516, 256:768] = 255
+    save("strip", 4096)
+    mask[472:552, 472:552] = 255
+    mask[488:536, 488:536] = 0
+    save("ring", 4096)
+    mask[480:544, 448:480] = mask[480:544, 544:576] = 255
+    save("blocks", 4096)
+    mask[:64, 480:544] = 255
+    save("edge", 4096)
+    edits = {"03": "flatten", "04": "illuminate", "05": "tile", "06": "decolor"}
+    for i in range(1, 9):
+        case = f"{i:02}"
+        folder, = ROOT.glob(f"{case}_*")
+        bg, mask_path = folder/"bg.png", folder/"mask.png"
+        if case in edits:
+            cases[case] = ["edit", edits[case], bg, mask_path, "{out}"]
+        else:
+            cases[case] = [folder/"fg.png", bg, mask_path, "{out}", int(case == "02")]
+    return cases
+
+
+def configurations(cases):
+    # Share identical configurations between experiments.
+    for case in cases:
+        for solver in SOLVERS:
+            timed = not case.isdigit() or (case in ("01", "02") and solver in ("cg","pcg-ssor","pcg-icc"))
+            if case == "05" and solver == "mg":
+                timed = True
+            yield case, solver, "", [], timed, case in ("02", "square128")
+    for case in ("01", "02", "square256"):
+        for omega in ("0.8", "1.5"):
+            yield case, "pcg-ssor", f"_w{omega}", ["--omega", omega], True, False
+    for case in ("square256", "05"):
+        for levels in (2, 4, 6, 10):
+            for smooth in (1, 2, 4):
+                if (levels, smooth) == (10, 2):
+                    continue
+                extra = ["--levels", levels, "--smooth", smooth]
+                yield case, "mg", f"_l{levels}_s{smooth}", extra, True, False
+    for tol in ("1e-3", "1e-4", "1e-8"):
+        yield "02", "cg", f"_{tol}", ["--rtol", tol], True, False
+
+
+def write_rows(path, records):
+    with path.open("w", newline="", encoding="utf8") as stream:
+        writer = csv.DictWriter(stream, fieldnames=list(records[0]))
+        writer.writeheader()
+        writer.writerows(records)
+
+
+def accuracy(exe, root):
+    comparison = exe.with_name("solver_comparison" + exe.suffix)
+    records = []
+    jobs = [("known", [])]
+    for case in ("01", "02"):
+        for solver in SOLVERS:
+            tolerances = ("1e-3", "1e-4", "1e-6", "1e-8") if (case,solver) == ("02","cg") else ("1e-6",)
+            for tol in tolerances:
+                suffix = "" if tol == "1e-6" else f"_{tol}"
+                jobs.append((case+"_"+solver+suffix, ["--case",case,"--solver",solver,"--rtol",tol]))
+    for label, args in jobs:
+        directory = root / f"accuracy_{label}"
+        directory.mkdir()
+        process, _ = invoke(directory, [comparison, *args])
+        path = directory/"accuracy.csv"
+        path.write_bytes(process.stdout)
+        data = rows(path)
+        if not data:
+            raise RuntimeError(f"Missing comparison results in {directory}")
+        limited = any(row["status"] == "max_iter" for row in data)
+        if not args or not limited or process.returncode != 1:
+            process.check_returncode()
+        for row in data:
+            records.append({"run_id": directory.name, "configuration": label, **row})
+    write_rows(root/"05_accuracy.csv", records)
+    return {(r["configuration"],r["channel"]): r for r in records}
+
+
+def collect(root, runs, errors):
+    channels, histories, levels = [], [], []
+    for run in runs:
+        key = run["run_id"]
+        directory = root / key
+        for channel in rows(directory/"run.csv.channels.csv"):
+            error = errors.get((run["configuration"], channel["channel"]), {})
+            channels.append({"run_id": key, **channel, "accuracy_id": error.get("run_id",""),
+                             "relative_error": error.get("relative_error",""),
+                             "max_error": error.get("max_error","")})
+        for filename, table in (("history.csv", histories), ("run.csv.levels.csv", levels)):
+            if (directory/filename).exists():
+                table.extend({"run_id": key, **r} for r in rows(directory/filename))
+    write_rows(root/"channels.csv", channels)
+    write_rows(root/"history.csv", histories)
+    write_rows(root/"levels.csv", levels)
+
+
+def suite(exe, repeat):
+    root = RESULTS / "metrics" / datetime.now().strftime("suite_%Y%m%d_%H%M%S_%f")
+    root.mkdir(parents=True)
+    print(root, flush=True)
+    start = time.perf_counter()
+    environment = dict(cpu=platform.processor(), os=platform.platform(), threads=1,
+                       python=platform.python_version(), numpy=np.__version__,
+                       executable=str(exe), build=exe.parent.name, repeat=repeat, seed=2026,
+                       opencv="4.10.0", eigen="3.4.0")
+    (root/"environment.json").write_text(json.dumps(environment, indent=2), encoding="utf8")
+    cases = suite_inputs(root)
+    runs = []
+    for case, solver, suffix, extra, timed, diagnostic in configurations(cases):
+        label = f"{case}_{solver}{suffix}"
+        stages = ["warmup", *[f"time{i+1}" for i in range(repeat)]] if timed else ["check"]
+        if diagnostic and solver != "ldlt":
+            stages.append("history")
+        for stage in stages:
+            directory = root / f"{label}_{stage}"
+            record = sample(exe, cases[case], solver, directory, stage, extra)
+            runs.append({"case": case, "configuration": label, **record})
+        write_rows(root/"runs.csv", runs)
+        print(label, record["status"], round(time.perf_counter()-start, 1), flush=True)
+    assembly = exe.with_name("test_assembly" + exe.suffix)
+    invoke(root, [assembly, ROOT])[0].check_returncode()
+    collect(root, runs, accuracy(exe, root))
+    for i in range(1,9):
+        run_case(exe, f"{i:02}", root)
+    summary = dict(wall_seconds=time.perf_counter()-start, count=len(runs),
+                   failed=[r["run_id"] for r in runs if r["status"] != "ok"])
+    (root/"summary.json").write_text(json.dumps(summary, indent=2), encoding="utf8")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--exe", required=True, type=Path)
-    parser.add_argument("--pilot", action="store_true", required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--pilot", action="store_true")
+    mode.add_argument("--suite", choices=["all"])
     parser.add_argument("--repeat", type=int, default=3)
     args = parser.parse_args()
     if args.repeat < 3:
         parser.error("Use at least three timing runs")
-    pilot(args.exe.resolve(), args.repeat)
+    experiment = pilot if args.pilot else suite
+    experiment(args.exe.resolve(), args.repeat)

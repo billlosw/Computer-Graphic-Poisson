@@ -36,12 +36,12 @@ def seam_errors(pixels):
     }
 
 
-def run_case(exe, case):
+def run_case(exe, case, results=RESULTS):
     folder, = ROOT.glob(f"{case}_*")
     bg, fg, mask = (folder / name for name in ("bg.png", "fg.png", "mask.png"))
     selected = np.asarray(Image.open(mask)) == 255
-    images = RESULTS / "images"
-    metrics = RESULTS / "metrics/examples"
+    images = results / "images"
+    metrics = results / "metrics/examples"
     for directory in (images, metrics):
         directory.mkdir(parents=True, exist_ok=True)
     records = []
