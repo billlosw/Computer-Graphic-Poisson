@@ -33,3 +33,22 @@ cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ./build/poisson_fusion --help
 ```
+
+## 运行样例
+
+以下命令在 `code/` 下运行。克隆使用 `source target mask output mode`，模式 0 为普通克隆，模式 1 为混合梯度。选区编辑使用 `edit operation bg mask output`，输出目录需事先存在。
+
+```powershell
+$exe = "./build/Release/poisson_fusion.exe"
+& $exe ../01_seamless_cloning/fg.png ../01_seamless_cloning/bg.png ../01_seamless_cloning/mask.png 01.png 0
+& $exe edit flatten ../03_texture_flattening/bg.png ../03_texture_flattening/mask.png 03.png
+& $exe edit illuminate ../04_illumination/bg.png ../04_illumination/mask.png 04.png
+& $exe edit tile ../05_seamless_tiling/bg.png ../05_seamless_tiling/mask.png 05.png
+& $exe edit decolor ../06_color_editing/bg.png ../06_color_editing/mask.png 06_A.png
+& $exe edit recolor ../06_color_editing/bg.png ../06_color_editing/mask.png 06_B.png
+./.venv/Scripts/python.exe experiments/run_examples.py --exe $exe --cases all
+```
+
+`flatten` 以灰度低于 100 的选区像素标记笔画。`illuminate` 在对数亮度上求解，按新旧亮度比恢复 RGB。`tile` 适用于已滚移半周期、接缝位于中央十字的纹理。`decolor` 使用灰度背景，`recolor` 以 RGB 系数 (1.5, 0.5, 0.5) 构造源图。
+
+脚本将 PNG、局部对照和 2×2 平铺图保存在 `results/images/`。`results/metrics/examples/` 包含命令、裁剪框、计时和残差。04 的 JSON 记录选区亮度分位数和至少一个通道达到 255 的像素比例。05 的 JSON 记录中央切口和跨块边界处相邻像素的 RGB 平均绝对差分。

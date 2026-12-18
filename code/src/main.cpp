@@ -42,11 +42,15 @@ int main(int argc, char** argv) try {
         auto& output = help ? std::cout : std::cerr;
         output << "Usage: poisson_fusion source.jpg target.jpg mask.png out.jpg mode\n"
                   "  0  Seamless cloning\n"
-                  "  1  Mixed gradients\n";
+                  "  1  Mixed gradients\n"
+                  "       poisson_fusion edit operation bg.png mask.png out.png\n"
+                  "  Operations: flatten, illuminate, tile, recolor, decolor\n";
         return help ? 0 : 2;
     }
-    const std::string mode = argv[5];
-    if (mode != "0" && mode != "1") {
+    const bool editing = std::string_view(argv[1]) == "edit" && is_edit_operation(argv[2]);
+    const std::string operation = editing ? argv[2] : "";
+    const std::string mode = editing ? "" : argv[5];
+    if (!editing && mode != "0" && mode != "1") {
         throw std::invalid_argument("Invalid mode");
     }
     cv::setNumThreads(1);
@@ -55,13 +59,16 @@ int main(int argc, char** argv) try {
     std::string mixed = "channel";
     for (int i = 6; i < argc; i += 2) {
         const std::string key = argv[i], value = argv[i+1];
-        if (key == "--mixed") mixed = value;
+        if (!editing && key == "--mixed") mixed = value;
         else if (key == "--solver") options.solver = value;
         else if (key == "--metrics") stats_path = value;
         else throw std::invalid_argument("Unknown option: "+key);
     }
-    const fs::path output = argv[4];
-    std::vector<fs::path> paths{argv[1],argv[2],argv[3]};
+    const fs::path output = argv[editing ? 5 : 4];
+    const fs::path target_path = argv[editing ? 3 : 2];
+    const fs::path mask_path = argv[editing ? 4 : 3];
+    std::vector<fs::path> paths{target_path, mask_path};
+    if (!editing) paths.emplace_back(argv[1]);
     auto reserve = [&](const fs::path& file) {
         for (const auto& previous : paths) {
             if (fs::weakly_canonical(file) == fs::weakly_canonical(previous) ||
@@ -77,16 +84,18 @@ int main(int argc, char** argv) try {
         reserve(stats_path.string()+".channels.csv");
     }
     auto start = Clock::now();
-    const auto source = read_rgb(argv[1]);
-    const auto target = read_rgb(argv[2]);
-    if (source.size() != target.size()) {
+    const auto source = editing ? cv::Mat() : read_rgb(argv[1]);
+    const auto target = read_rgb(target_path);
+    if (!editing && source.size() != target.size()) {
         throw std::invalid_argument("Image sizes differ");
     }
-    const auto mask = read_mask(argv[3], target.size());
+    const auto mask = read_mask(mask_path, target.size());
     const double decode = elapsed_ms(start);
     start = Clock::now();
-    auto problem = make_clone(source,target,std::stoi(mode),mixed);
+    auto problem = editing ? make_edit(operation, target, mask)
+                           : make_clone(source, target, std::stoi(mode), mixed);
     auto result = reconstruct(problem,mask,options);
+    const auto rgb = restore_rgb(operation, target, result.field, mask);
     const double total = elapsed_ms(start);
     bool success = true;
     for (const auto& stats : result.solution.channels) {
@@ -96,7 +105,7 @@ int main(int argc, char** argv) try {
         }
     }
     start = Clock::now();
-    if (success) write_rgb(output,result.field);
+    if (success) write_rgb(output,rgb);
     const double encode = elapsed_ms(start);
     if (!stats_path.empty()) metrics(stats_path,result,options,total,decode,encode,success);
     return success ? 0 : 1;

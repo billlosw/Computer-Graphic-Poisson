@@ -32,7 +32,9 @@ target_link_libraries(image_dependencies INTERFACE opencv_imgcodecs opencv_imgpr
 
 add_library(poisson_core STATIC src/image/image_io.cpp
     src/poisson/domain.cpp src/poisson/assembly.cpp src/poisson/reconstruction.cpp
-    src/solver/direct.cpp src/editing/cloning.cpp)
+    src/solver/direct.cpp src/editing/cloning.cpp src/editing/editing.cpp
+    src/image/color.cpp src/editing/color_editing.cpp src/editing/texture_flattening.cpp
+    src/editing/illumination.cpp src/editing/seamless_tiling.cpp)
 target_include_directories(poisson_core PUBLIC src)
 target_link_libraries(poisson_core PUBLIC image_dependencies)
 add_executable(poisson_fusion src/main.cpp)
@@ -47,6 +49,11 @@ if(BUILD_TESTING)
     poisson_test(assembly)
     poisson_test(reconstruction)
     poisson_test(cloning)
+    add_executable(test_editing tests/editing.cpp)
+    target_link_libraries(test_editing PRIVATE poisson_core)
+    foreach(operation flatten illuminate tile recolor decolor)
+        add_test(NAME ${operation} COMMAND test_editing ${operation})
+    endforeach()
     add_test(NAME cli_guard COMMAND ${CMAKE_COMMAND}
         -DPROGRAM=$<TARGET_FILE:poisson_fusion> -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli.cmake)
     add_test(NAME cli_help COMMAND poisson_fusion --help)
