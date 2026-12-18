@@ -1,0 +1,12 @@
+file(WRITE guard.png "test input")
+foreach(mode 0 9)
+    execute_process(COMMAND "${PROGRAM}" guard.png bg.png mask.png guard.png ${mode}
+        RESULT_VARIABLE status ERROR_VARIABLE diagnostic)
+    if(status EQUAL 0 OR NOT diagnostic MATCHES "overwrite|Invalid mode")
+        message(FATAL_ERROR "Unexpected CLI result: ${diagnostic}")
+    endif()
+endforeach()
+file(READ guard.png contents)
+if(NOT contents STREQUAL "test input")
+    message(FATAL_ERROR "Input was overwritten")
+endif()
