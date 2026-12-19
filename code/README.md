@@ -59,7 +59,9 @@ $exe = "./build/Release/poisson_fusion.exe"
 ./.venv/Scripts/python.exe experiments/run_examples.py --exe $exe --cases all
 ```
 
-`flatten` 以灰度低于 100 的选区像素标记笔画。`illuminate` 在对数亮度上求解，按新旧亮度比恢复 RGB。`tile` 适用于已滚移半周期、接缝位于中央十字的纹理。`decolor` 使用灰度背景，`recolor` 以 RGB 系数 (1.5, 0.5, 0.5) 构造源图。
+`flatten` 以灰度低于 100 的选区像素标记笔画。`illuminate` 在对数亮度上求解，按新旧亮度比恢复 RGB。`decolor` 使用灰度背景，`recolor` 以 RGB 系数 (1.5, 0.5, 0.5) 构造源图。
+
+`tile` 适用于已滚移半周期、接缝位于中央十字的纹理。命令仍校验二值 mask 的格式和尺寸，求解范围由图像尺寸决定，空选区和全白选区也按整块处理。程序将中央相邻两行、两列分别固定为对边均值，四个交点取共同均值，沿外缘周期连接，用原图差分重建其余像素。05 的求解区域为 510×510，原十字选区外的像素也会改变。样例脚本逐像素检查两组对边是否相等。
 
 脚本将 PNG、局部对照和 2×2 平铺图保存在 `results/images/`。`results/metrics/examples/` 包含命令、裁剪框、计时和残差。04 的 JSON 记录选区亮度分位数和至少一个通道达到 255 的像素比例。05 的 JSON 记录中央切口和跨块边界处相邻像素的 RGB 平均绝对差分。
 
@@ -110,7 +112,7 @@ $exe = "./build/Release/poisson_fusion.exe"
 ./.venv/Scripts/python.exe experiments/plot_results.py --input results/metrics --output results/figures
 ```
 
-预跑使用 32×32 方形和样例 02、05，另用一次只允许扫描一轮的 GS 验证失败记录。全量实验使用固定随机种子 2026，方形和等面积选区共用 1024×1024 的输入图。每个计时配置预热一次，正式计时至少三次。逐轮曲线单独采集。仅核对真实选区收敛状态时执行一次，已有计时配置可直接复用。GS 达到上限时，批处理保留该次诊断并继续执行。
+预跑使用 32×32 方形和样例 02、05，另用一次只允许扫描一轮的 GS 验证失败记录。05 整块重建时，若 GS 达到迭代上限，预跑将该次记录列入 `summary.json` 的 `iteration_limits`，跳过此配置的后续重复和精度比较。全量实验使用固定随机种子 2026，方形和等面积选区共用 1024×1024 的输入图。每个计时配置预热一次，正式计时至少三次。逐轮曲线单独采集。仅核对真实选区收敛状态时执行一次，已有计时配置可直接复用。GS 达到上限时，批处理保留该次诊断并继续执行。
 
 `results/metrics/` 下每次生成独立的 `pilot_…` 或 `suite_…` 目录。绘图默认读取最近完成的全量批次，也可追加 `--run-id` 和完整的 `suite_…` 目录名。图表写入 `results/figures/` 下同名子目录，`sources.json` 记录图表来源。
 

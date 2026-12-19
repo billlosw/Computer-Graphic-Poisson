@@ -76,7 +76,7 @@ static bool real_case(const std::string& name, const Options& options) {
     const auto mask = read_mask(folder / "mask.png", target.size());
     const auto problem = edits.count(name) ? make_edit(edits.at(name), target, mask)
         : make_clone(read_rgb(folder / "fg.png"), target, name == "02", "channel");
-    const auto domain = build_domain(mask, problem.boundary);
+    const auto domain = build_domain(problem.solve_mask(mask), problem.boundary);
     const auto system = assemble(domain, problem.target, problem.guidance);
     const auto reference = solve(system, {}, &domain);
     return compare(name, domain, system, options, reference.X,

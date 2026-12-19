@@ -5,6 +5,12 @@ struct EditProblem {
     cv::Mat target;
     Guidance guidance;
     Boundary boundary = Boundary::Bounded;
+    cv::Mat1b interior;
+
+    const cv::Mat& solve_mask(const cv::Mat& input) const {
+        if (interior.empty()) return input;
+        return interior;
+    }
 };
 
 EditProblem make_clone(cv::Mat source, cv::Mat target, int mode, const std::string& mixed);

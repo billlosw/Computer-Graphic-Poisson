@@ -15,16 +15,34 @@ int main(int, char** argv) try {
     if (operation == "flatten") {
         if (problem.guidance(a,b)[0] != -1 || problem.guidance(b,c)[0] != 0) return 1;
     } else if (operation == "tile") {
-        if (problem.guidance(b,c)[0] != 0 || problem.guidance(a,b) != -problem.guidance(b,a)) return 2;
-        auto system = assemble(build_domain(mask,problem.boundary),bg,problem.guidance);
-        if (system.A.coeff(0,3) != -1 || !system.A.isApprox(Sparse(system.A.transpose()))) return 3;
+        auto repaired = reconstruct(problem, mask, {});
+        if (repaired.n != 4 || repaired.field.at<cv::Vec3d>(b)[0] != 112.5 ||
+            repaired.field.at<cv::Vec3d>(c)[0] != 112.5) return 2;
+        if (problem.guidance(b,c)[0] != -50 || problem.guidance(a,b) != -problem.guidance(b,a)) return 11;
+        auto domain = build_domain(problem.solve_mask(mask), problem.boundary);
+        auto system = assemble(domain, problem.target, problem.guidance);
+        if (system.A.coeff(0,1) != -1 || system.A.coeff(0,2) != -1 ||
+            !system.A.isApprox(Sparse(system.A.transpose()))) return 3;
         // Preserving every difference also preserves the original seam.
         auto original = make_clone(bg, bg, 0, "channel");
         original.boundary = Boundary::Periodic;
         auto baseline = reconstruct(original, mask, {}).field;
         if (cv::norm(baseline, bg, cv::NORM_INF) > 1e-10) return 10;
-        auto repaired = reconstruct(problem, mask, {}).field;
-        if (std::abs(repaired.at<cv::Vec3d>(b)[0] - repaired.at<cv::Vec3d>(c)[0]) >= 50) return 11;
+        if (repaired.field.at<cv::Vec3d>(a)[0] != 99.5) return 12;
+
+        // A shifted bilinear field has zero interior Laplacian and constant paired edges.
+        cv::Mat ramp(6, 8, CV_64FC3);
+        for (int y = 0; y < ramp.rows; ++y) {
+            for (int x = 0; x < ramp.cols; ++x) {
+                double u = (x + 4) % 8 - 3.5;
+                double v = (y + 3) % 6 - 2.5;
+                ramp.at<cv::Vec3d>(y,x) = cv::Vec3d::all(100 + u*v);
+            }
+        }
+        cv::Mat1b empty(ramp.size(), uchar(0));
+        auto flat = reconstruct(make_edit("tile", ramp, empty), empty, {});
+        cv::Mat expected(ramp.size(), CV_64FC3, cv::Scalar::all(100));
+        if (flat.n != 24 || cv::norm(flat.field, expected, cv::NORM_INF) > 1e-10) return 13;
     } else if (operation == "recolor") {
         if (problem.guidance({0,0},a)[0] != 151.5) return 4;
     } else if (operation == "decolor") {

@@ -57,7 +57,12 @@ def run_case(exe, case, results=RESULTS):
         if name == "06_decolor":
             gray = np.floor(luminance(expected) + 0.5)
             expected = np.repeat(gray[:, :, None], 3, axis=2)
-        if not np.array_equal(pixels[~selected], expected[~selected]):
+        if name == "05":
+            y, x = np.array(pixels.shape[:2]) // 2
+            if not (np.array_equal(pixels[y-1], pixels[y]) and
+                    np.array_equal(pixels[:, x-1], pixels[:, x])):
+                raise ValueError("Opposite tile edges differ")
+        elif not np.array_equal(pixels[~selected], expected[~selected]):
             raise ValueError(f"{name}: outside-mask pixels changed")
         records.append(command)
         return pixels

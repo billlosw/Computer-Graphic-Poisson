@@ -3,7 +3,7 @@
 EditResult reconstruct(const EditProblem& problem, const cv::Mat& mask, const Options& options) {
     EditResult result;
     auto start = Clock::now();
-    auto domain = build_domain(mask,problem.boundary);
+    auto domain = build_domain(problem.solve_mask(mask),problem.boundary);
     result.domain_ms = elapsed_ms(start);
     result.n = static_cast<int>(domain.pixels.size());
     result.field = problem.target.clone();
