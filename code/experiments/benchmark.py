@@ -16,6 +16,13 @@ from run_examples import RESULTS, ROOT, run_case
 
 
 SOLVERS = ("gs", "ldlt", "cg", "pcg-ssor", "pcg-icc", "mg")
+SCALING_CANVAS = 2060
+SCALING_SIDES = (32, 64, 128, 256, 512, 1024, 1536, 2048)
+LARGE_SCALING_SOLVERS = {
+    "square1024": ("ldlt", "cg", "pcg-ssor", "pcg-icc", "mg"),
+    "square1536": ("ldlt", "cg", "pcg-ssor", "mg"),
+    "square2048": ("ldlt", "cg", "pcg-ssor", "mg"),
+}
 
 
 def pilot_inputs(directory):
@@ -164,6 +171,10 @@ def suite_inputs(root):
     for name in ("fg", "bg"):
         rgb = rng.integers(0, 256, (1024, 1024, 3), dtype=np.uint8)
         Image.fromarray(rgb).save(directory / f"{name}.png")
+    rng_large = np.random.default_rng(2026)
+    for name in ("fg_large", "bg_large"):
+        rgb = rng_large.integers(0, 256, (SCALING_CANVAS, SCALING_CANVAS, 3), dtype=np.uint8)
+        Image.fromarray(rgb).save(directory / f"{name}.png")
     cases = {}
     mask = np.zeros((1024, 1024), dtype=np.uint8)
 
@@ -175,10 +186,20 @@ def suite_inputs(root):
         cases[name] = [directory/"fg.png", directory/"bg.png", path, "{out}", 0]
         mask.fill(0)
 
-    for side in (512, 256, 128, 64, 32, 16):
-        start = (1024-side)//2
-        mask[start:start+side, start:start+side] = 255
-        save(f"square{side}", side**2)
+    mask_large = np.zeros((SCALING_CANVAS, SCALING_CANVAS), dtype=np.uint8)
+
+    def save_large(name, area):
+        if np.count_nonzero(mask_large) != area:
+            raise ValueError(f"Wrong area for {name}")
+        path = directory / f"{name}.png"
+        Image.fromarray(mask_large).save(path)
+        cases[name] = [directory/"fg_large.png", directory/"bg_large.png", path, "{out}", 0]
+        mask_large.fill(0)
+
+    for side in reversed(SCALING_SIDES):
+        start = (SCALING_CANVAS - side) // 2
+        mask_large[start:start+side, start:start+side] = 255
+        save_large(f"square{side}", side**2)
     mask[508:516, 256:768] = 255
     save("strip", 4096)
     mask[472:552, 472:552] = 255
@@ -203,7 +224,8 @@ def suite_inputs(root):
 def configurations(cases):
     # Share identical configurations between experiments.
     for case in cases:
-        for solver in SOLVERS:
+        solvers = LARGE_SCALING_SOLVERS.get(case, SOLVERS)
+        for solver in solvers:
             timed = not case.isdigit() or (case in ("01", "02") and solver in ("cg","pcg-ssor","pcg-icc"))
             if case == "05" and solver == "mg":
                 timed = True
@@ -308,15 +330,130 @@ def suite(exe, repeat):
     (root/"summary.json").write_text(json.dumps(summary, indent=2), encoding="utf8")
 
 
+def scaling_only(exe, repeat, resume_dir=None):
+    """Run only the scaling matrix (32..2048 on 2060x2060 canvas) and merge into latest suite."""
+    base = RESULTS / "metrics" / "suite_20261219_tile"
+    if resume_dir is not None:
+        root = resume_dir
+        root.mkdir(parents=True, exist_ok=True)
+    else:
+        root = RESULTS / "metrics" / datetime.now().strftime("suite_%Y%m%d_scaling")
+        root.mkdir(parents=True)
+    print(root, flush=True)
+    start = time.perf_counter()
+    env = json.loads((base/"environment.json").read_text(encoding="utf8"))
+    env["batch"] = root.name
+    env["scaling_canvas"] = SCALING_CANVAS
+    env["scaling_sides"] = list(SCALING_SIDES)
+    (root/"environment.json").write_text(json.dumps(env, indent=2), encoding="utf8")
+
+    # Copy static artifacts from base suite so plot_results.py can consume this batch directly.
+    import shutil
+    for item in ("01_assembly.csv", "05_accuracy.csv", "history.csv", "images", "metrics"):
+        src, dst = base / item, root / item
+        if dst.exists():
+            continue
+        if src.is_dir():
+            shutil.copytree(src, dst)
+        elif src.exists():
+            shutil.copy2(src, dst)
+    for d in base.iterdir():
+        if d.is_dir() and d.name.startswith("02_cg") and not (root / d.name).exists():
+            shutil.copytree(d, root / d.name)
+
+    directory = root / "inputs"
+    directory.mkdir(exist_ok=True)
+    if not (directory / "fg_large.png").exists():
+        rng_large = np.random.default_rng(2026)
+        for name in ("fg_large", "bg_large"):
+            rgb = rng_large.integers(0, 256, (SCALING_CANVAS, SCALING_CANVAS, 3), dtype=np.uint8)
+            Image.fromarray(rgb).save(directory / f"{name}.png")
+    mask_large = np.zeros((SCALING_CANVAS, SCALING_CANVAS), dtype=np.uint8)
+    cases = {}
+    for side in reversed(SCALING_SIDES):
+        path = directory / f"square{side}.png"
+        if not path.exists():
+            start_idx = (SCALING_CANVAS - side) // 2
+            mask_large[start_idx:start_idx+side, start_idx:start_idx+side] = 255
+            Image.fromarray(mask_large).save(path)
+            mask_large.fill(0)
+        cases[f"square{side}"] = [directory/"fg_large.png", directory/"bg_large.png", path, "{out}", 0]
+
+    # Keep non-scaling runs from base suite; re-run square256 tuning on same canvas so E8/E9 stay consistent.
+    old_scaling_configs = {f"square{s}_{sol}" for s in (16, 32, 64, 128, 256, 512) for sol in SOLVERS}
+    base_runs = [r for r in rows(base/"runs.csv")
+                 if not (r["configuration"] in old_scaling_configs and r["stage"] != "history")
+                 and not r["configuration"].startswith(("square256_pcg-ssor_w", "square256_mg_l"))]
+    kept_ids = {r["run_id"] for r in base_runs}
+    base_channels = [r for r in rows(base/"channels.csv") if r["run_id"] in kept_ids]
+    base_levels = [r for r in rows(base/"levels.csv") if r["run_id"] in kept_ids]
+
+    new_runs, new_channels, new_levels = [], [], []
+    jobs = []
+    for side in SCALING_SIDES:
+        case = f"square{side}"
+        for solver in LARGE_SCALING_SOLVERS.get(case, SOLVERS):
+            jobs.append((case, solver, "", []))
+    for omega in ("0.8", "1.5"):
+        jobs.append(("square256", "pcg-ssor", f"_w{omega}", ["--omega", omega]))
+    for levels in (2, 4, 6, 10):
+        for smooth in (1, 2, 4):
+            if (levels, smooth) == (10, 2):
+                continue
+            jobs.append(("square256", "mg", f"_l{levels}_s{smooth}", ["--levels", levels, "--smooth", smooth]))
+
+    for case, solver, suffix, extra in jobs:
+        label = f"{case}_{solver}{suffix}"
+        stages = ["warmup", *[f"time{i+1}" for i in range(repeat)]]
+        reused = True
+        for stage in stages:
+            run_dir = root / f"{label}_{stage}"
+            if (run_dir/"run.csv").exists() and (run_dir/"process.json").exists():
+                run_row, = rows(run_dir/"run.csv")
+                proc = json.loads((run_dir/"process.json").read_text(encoding="utf8"))
+                record = {"run_id": run_dir.name, "stage": stage, "wall_ms": proc["wall_ms"], **run_row}
+            else:
+                reused = False
+                if run_dir.exists():
+                    shutil.rmtree(run_dir)
+                record = sample(exe, cases[case], solver, run_dir, stage, extra)
+            full = {"case": case, "configuration": label, **record}
+            new_runs.append(full)
+            for ch in rows(run_dir/"run.csv.channels.csv"):
+                new_channels.append({"run_id": run_dir.name, **ch, "accuracy_id": "",
+                                     "relative_error": "", "max_error": ""})
+            if (run_dir/"run.csv.levels.csv").exists():
+                new_levels.extend({"run_id": run_dir.name, **lv}
+                                  for lv in rows(run_dir/"run.csv.levels.csv"))
+        write_rows(root/"runs.csv", base_runs + new_runs)
+        tag = "reused" if reused else "ran"
+        print(label, tag, record["status"], f"total_ms={float(record['total_ms']):.1f}",
+              f"elapsed={round(time.perf_counter()-start, 1)}s", flush=True)
+
+    all_runs = base_runs + new_runs
+    write_rows(root/"runs.csv", all_runs)
+    write_rows(root/"channels.csv", base_channels + new_channels)
+    write_rows(root/"levels.csv", base_levels + new_levels)
+    summary = dict(wall_seconds=time.perf_counter()-start, count=len(all_runs),
+                   failed=[r["run_id"] for r in all_runs if r["status"] != "ok"],
+                   other_runs_from=base.name, retested_scaling_sides=list(SCALING_SIDES))
+    (root/"summary.json").write_text(json.dumps(summary, indent=2), encoding="utf8")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--exe", required=True, type=Path)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--pilot", action="store_true")
-    mode.add_argument("--suite", choices=["all"])
+    mode.add_argument("--suite", choices=["all", "scaling"])
     parser.add_argument("--repeat", type=int, default=3)
+    parser.add_argument("--resume", type=Path)
     args = parser.parse_args()
     if args.repeat < 3:
         parser.error("Use at least three timing runs")
-    experiment = pilot if args.pilot else suite
-    experiment(args.exe.resolve(), args.repeat)
+    if args.pilot:
+        pilot(args.exe.resolve(), args.repeat)
+    elif args.suite == "scaling":
+        scaling_only(args.exe.resolve(), args.repeat, args.resume.resolve() if args.resume else None)
+    else:
+        suite(args.exe.resolve(), args.repeat)

@@ -21,8 +21,10 @@ plt.rcParams.update({"font.size": 10, "axes.spines.top": False, "axes.spines.rig
                      "axes.labelcolor": "#344054", "text.color": "#19273c"})
 
 
-def save(fig, path):
+def save(fig, path, also_png=False):
     fig.savefig(path, dpi=200, bbox_inches="tight", pad_inches=.15)
+    if also_png and path.suffix == ".pdf":
+        fig.savefig(path.with_suffix(".png"), dpi=200, bbox_inches="tight", pad_inches=.15)
     plt.close(fig)
 
 
@@ -159,33 +161,41 @@ def convergence(root, output, runs, channels):
 
 
 def scaling(table, output):
-    data = table.loc[[f"square{n}_{s}" for n in (16,32,64,128,256,512) for s in METHODS]]
+    sides = (32, 64, 128, 256, 512, 1024, 1536, 2048)
+    keys = [f"square{n}_{s}" for n in sides for s in METHODS if f"square{n}_{s}" in table.index]
+    data = table.loc[keys]
     data.to_csv(output/"07_scaling.csv")
-    fig, ax = plt.subplots(figsize=(8,4.6), layout="constrained")
+    fig, ax = plt.subplots(figsize=(8.6, 4.8), layout="constrained")
     for solver, name in METHODS.items():
-        d = data[data.solver == solver]
+        d = data[data.solver == solver].sort_values("n")
+        if d.empty:
+            continue
         valid = d.success & (d.method != "single_level_ldlt")
         ax.plot(d.n, d.total_ms.where(valid), "o-", label=name, color=COLORS[solver], ms=4)
         for selector, marker in ((~d.success,"x"), (d.method == "single_level_ldlt","s")):
-            ax.scatter(d.n[selector], d.total_ms[selector], marker=marker, color=COLORS[solver])
+            if selector.any():
+                ax.scatter(d.n[selector], d.total_ms[selector], marker=marker, color=COLORS[solver])
     ax.set(xscale="log", yscale="log", xlabel="Unknowns", ylabel="Median total time (ms)")
     ax.grid(alpha=.2)
     ax.legend(ncol=2, fontsize=9)
-    fig.supxlabel("×  time at iteration limit      ■  single-level LDLT", fontsize=9)
-    save(fig, output/"07_scaling.pdf")
+    fig.supxlabel("GS omitted for side ≥ 1024; ICC omitted for side ≥ 1536.", fontsize=9)
+    save(fig, output/"07_scaling.pdf", also_png=True)
 
-    fig, axes = plt.subplots(2,3, figsize=(11,6), layout="constrained")
+    present_sides = [n for n in sides if f"square{n}_mg" in table.index]
+    side_to_idx = {n: i for i, n in enumerate(present_sides)}
+    fig, axes = plt.subplots(2,3, figsize=(11.5, 6.2), layout="constrained")
     components = ["domain_ms","assembly_ms","setup_ms","solve_ms"]
     for ax, (solver, name) in zip(axes.flat, METHODS.items()):
-        d = data[data.solver == solver]
+        d = data[data.solver == solver].sort_values("n")
+        xs = [side_to_idx[int(round(np.sqrt(v)))] for v in d.n]
         for key in components:
-            ax.plot(np.arange(6), d[key].where(d[key] > 0), "o-", ms=3, label=key[:-3].title())
+            ax.plot(xs, d[key].where(d[key] > 0), "o-", ms=3, label=key[:-3].title())
         ax.set(title=name, yscale="log", ylabel="Median time (ms)")
-        ax.set_xticks(range(6), [16,32,64,128,256,512])
+        ax.set_xticks(range(len(present_sides)), present_sides, rotation=30, ha="right")
         ax.grid(axis="y", alpha=.2)
     axes.flat[0].legend(fontsize=8)
-    fig.supxlabel("Square side (pixels)   ·   Zero setup times omitted. GS includes capped runs. MG at side 16 uses LDLT.", fontsize=9)
-    save(fig, output/"07_breakdown.pdf")
+    fig.supxlabel("Square side (pixels)   ·   Zero setup times omitted. GS stops at 512; ICC stops at 1024.", fontsize=9)
+    save(fig, output/"07_breakdown.pdf", also_png=True)
 
 
 def preconditioners(table, output):
@@ -209,7 +219,7 @@ def preconditioners(table, output):
         ax.margins(y=.24)
     axes[0].set_ylabel("Speedup over CG (×)")
     fig.legend(*axes[0].get_legend_handles_labels(), loc="outside lower center", ncol=2)
-    save(fig, output/"08_pcg.pdf")
+    save(fig, output/"08_pcg.pdf", also_png=True)
     data.to_csv(output/"08_pcg.csv")
 
 
@@ -234,7 +244,7 @@ def multigrid(table, channels, output):
     axes[0,0].set_ylabel("Setup + solve (ms)")
     axes[1,0].set_ylabel("Max cycles across RGB")
     fig.legend(*axes[0,0].get_legend_handles_labels(), loc="outside lower center", ncol=3)
-    save(fig, output/"09_multigrid.pdf")
+    save(fig, output/"09_multigrid.pdf", also_png=True)
 
 
 def shapes(runs, channels, output):
